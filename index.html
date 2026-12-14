@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mover alerts</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f3f5">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c1218">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mover">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+/* Plan: a trading-board log for a phone. Cool grey paper, one blue accent, green and red only for direction.
+   Condensed numerals for tickers and moves, a plain sans for words. Two pages under sticky tabs:
+   the list of mails, then the overview. Tapping a mail or a stock opens a detail page with a Back button. */
+:root{
+  --bg:#f1f3f5; --surface:#ffffff; --surface-2:#e8ecf0; --ink:#0f1a24; --ink-2:#3f4d5a; --ink-3:#5c6975;
+  --line:#d5dbe1; --accent:#2b4fd0; --accent-soft:#dfe6fb;
+  --up:#0a7a4a; --up-bg:#dff3e8; --down:#bd2f2a; --down-bg:#fbe3e1; --warn:#8a5200; --warn-bg:#fcefd6;
+  --font-body:'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --font-num:'Barlow Condensed','Arial Narrow',system-ui,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0c1218; --surface:#141c24; --surface-2:#1b2530; --ink:#e7edf2; --ink-2:#a9b5c0; --ink-3:#8593a0;
+    --line:#26323d; --accent:#8da6ff; --accent-soft:#1d2a52;
+    --up:#3fcf8e; --up-bg:#12331f; --down:#ff857c; --down-bg:#3b1e1c; --warn:#f0b35a; --warn-bg:#35280f;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0c1218; --surface:#141c24; --surface-2:#1b2530; --ink:#e7edf2; --ink-2:#a9b5c0; --ink-3:#8593a0;
+  --line:#26323d; --accent:#8da6ff; --accent-soft:#1d2a52;
+  --up:#3fcf8e; --up-bg:#12331f; --down:#ff857c; --down-bg:#3b1e1c; --warn:#f0b35a; --warn-bg:#35280f;
+  color-scheme:dark;
+}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.45;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="top-row">
+      <h1>Mover alerts</h1>
+      <div class="top-btns">
+        <button id="shareBtn" class="btn" type="button" data-act="share" hidden>Share</button>
+        <button id="readBtn" class="btn btn-main" type="button" data-act="read">Refresh</button>
+      </div>
+    </div>
+    <p id="status" class="status" aria-live="polite"></p>
+  </header>
+
+  <nav class="tabs" aria-label="Pages">
+    <div class="seg" id="tabSeg" role="group" aria-label="Pages">
+      <button type="button" data-act="tab" data-v="mails" aria-pressed="true">Mails</button>
+      <button type="button" data-act="tab" data-v="overview" aria-pressed="false">Overview</button>
+    </div>
+    <div id="job"></div>
+  </nav>
+
+  <main id="view"><div class="empty">Loading the saved mails…</div></main>
+
+  <footer class="foot">
+    <p>Information only, not investment advice. Causes come from the bot's rules and from matching news headlines, so they can be wrong. The weight is my own score of how large a move is and how well explained it is. It does not predict the next move.</p>
+    <p class="lockrow"><button type="button" class="linkbtn" data-act="lockdevice">Lock this device</button></p>
+  </footer>
+</div>
+<div id="sheet" class="sheet" hidden></div>
+<script src="qr.js"></script>
+<script src="parser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
