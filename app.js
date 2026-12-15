@@ -105,7 +105,7 @@
   function trPar(s) { var m = s.match(/premik se je v zadnjih ~(\d+) min povečal za (\d+) točk(?: \(([^)]*)\))?/); return m ? 'Fast move: it grew by ' + m[2] + ' points in about ' + m[1] + ' minutes' + (m[3] ? ' (' + m[3] + ')' : '') + '. Such runs often reverse as quickly as they came.' : s; }
 
   /* ---------- state and data ---------- */
-  var state = { tab: 'mails', view: 'mails', stack: [], mailId: null, ticker: null, range: 'month', srange: 'month', open: {}, days: 6, sdays: 8, job: null, msg: '', msgBad: false, mood: {}, noStore: false, unseenOnly: false, role: 'unknown' };
+  var state = { tab: 'mails', view: 'mails', stack: [], mailId: null, ticker: null, range: 'month', srange: 'month', open: {}, days: 6, sdays: 8, job: null, msg: '', msgBad: false, mood: {}, noStore: false, unseenOnly: false, auto: true, role: 'unknown' };
   var seed = null, cacheFull = {}, tried = {}, pack = null, dekKey = null, badCodes = 0;
   var model = { digests: [], byId: {}, byD: {}, alerts: [], byT: {}, ref: 0, exactAll: false };
 
@@ -144,9 +144,9 @@
     return !!(d && typeof d.day === 'string' && d.day < SEEN_BASE);   // otherwise: old mails count as viewed, new ones do not
   }
   function loadSeen() {
-    try { var s = localStorage.getItem(SEEN_KEY); if (s) { var o = JSON.parse(s) || {}; if (o.m && typeof o.m === 'object') seenMap = o.m; state.unseenOnly = !!o.f; } } catch (e) { seenMap = {}; }
+    try { var s = localStorage.getItem(SEEN_KEY); if (s) { var o = JSON.parse(s) || {}; if (o.m && typeof o.m === 'object') seenMap = o.m; state.unseenOnly = !!o.f; state.auto = o.a !== 0; } } catch (e) { seenMap = {}; }
   }
-  function saveSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify({ v: 1, m: seenMap, f: state.unseenOnly ? 1 : 0 })); } catch (e) { /* ignore */ } }
+  function saveSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify({ v: 1, m: seenMap, f: state.unseenOnly ? 1 : 0, a: state.auto ? 1 : 0 })); } catch (e) { /* ignore */ } }
   function unseenCount() { var n = 0; model.digests.forEach(function (d) { if (!isSeen(d.id)) n++; }); return n; }
   function setSeen(ids, on) {
     var n = 0;
@@ -217,6 +217,95 @@
     arm.t = setTimeout(disarm, 4000);
     return false;
   }
+
+  /* ---------- marking mails as viewed while scrolling ----------
+     Scrolling a mail past the top of the screen marks it as viewed (the person can turn this off with the switch above the list).
+     Only mails that were still on or below the screen when the list was drawn count: mails that appear above the screen later
+     (a refresh brings newer ones to the top) or that were already above it were never scrolled past, so they stay "not viewed".
+     Marks are painted in place, so the list never jumps and a scroll in progress is never cut short. A short "Undo" bar follows each batch. */
+  var scrollMark = { rows: [], pend: [], ready: false, timer: 0, flushT: 0, armT: 0, undo: [], undoT: 0, resizeT: 0 };
+  function topEdge() { var b = document.querySelector('.tabs'); return b ? Math.max(0, b.getBoundingClientRect().bottom) : 0; }   // the sticky bar covers the top of the screen
+  function cancelScrollMarks() {
+    clearTimeout(scrollMark.armT); clearTimeout(scrollMark.timer); clearTimeout(scrollMark.flushT);
+    scrollMark.timer = 0; scrollMark.ready = false; scrollMark.rows = []; scrollMark.pend = [];
+  }
+  function collectPassed() {   // the armed rows are in page order: the first ones that are above the screen now were scrolled past
+    if (!scrollMark.ready) return;
+    var top = topEdge(), rows = scrollMark.rows, n = 0;
+    while (n < rows.length) {
+      var el = rows[n];
+      if (el.isConnected) {
+        var r = el.getBoundingClientRect();
+        if (r.height && r.bottom > top) break;   // this one and all after it are still on or below the screen
+        if (r.height) { var id = el.getAttribute('data-v'); if (id) scrollMark.pend.push(id); }
+      }
+      n++;
+    }
+    if (n) rows.splice(0, n);
+  }
+  function flushNow() {   // mark what was scrolled past, now
+    if (!scrollMark.ready) return;
+    collectPassed();
+    clearTimeout(scrollMark.flushT);
+    if (scrollMark.pend.length) flushScrollMarks();
+  }
+  function armScrollMark() {
+    flushNow(); cancelScrollMarks();
+    if (!state.auto || state.view !== 'mails' || !seed) return;
+    scrollMark.armT = setTimeout(function () {   // wait until the scroll place is restored: whatever is above the screen by then was not scrolled past now
+      var top = topEdge(), rows = [];
+      document.querySelectorAll('#view .mail.new').forEach(function (el) { if (el.getBoundingClientRect().bottom > top) rows.push(el); });
+      scrollMark.rows = rows; scrollMark.ready = true;
+    }, 120);
+  }
+  function checkScrollMarks() {
+    scrollMark.timer = 0;
+    if (!scrollMark.ready) return;
+    collectPassed();
+    if (scrollMark.pend.length) { clearTimeout(scrollMark.flushT); scrollMark.flushT = setTimeout(flushScrollMarks, 400); }   // wait until the scrolling pauses
+  }
+  function flushScrollMarks() {
+    var ids = scrollMark.pend.splice(0).filter(function (id, i, a) { return a.indexOf(id) === i && !isSeen(id); });
+    if (!ids.length || !setSeen(ids, true)) return;
+    paintSeen(ids);
+    showUndo(ids);
+  }
+  function paintSeen(ids) {   // show the new marks without drawing the list again
+    ids.forEach(function (id) {
+      var el = document.querySelector('#view .mail[data-v="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
+      if (!el) return;
+      el.classList.remove('new'); el.classList.add('seen');
+      var sr = el.querySelector('.sr'); if (sr) sr.textContent = 'Viewed. ';
+    });
+    refreshCounts();
+  }
+  function refreshCounts() {
+    syncTabs();
+    document.querySelectorAll('#view .day').forEach(function (sec) {
+      var nv = sec.querySelectorAll('.mail.new').length, tag = sec.querySelector('.dsub .nv'), btn = sec.querySelector('.dh .linkbtn');
+      if (tag) { if (nv) tag.textContent = nv + ' not viewed'; else tag.parentNode.replaceChild(document.createTextNode('all viewed'), tag); }
+      if (btn && !nv) btn.parentNode.removeChild(btn);
+    });
+    var nu = unseenCount(), c = document.querySelector('#view .seg [data-v="new"] .tabcount'), all = document.querySelector('#view [data-act="markall"]');
+    if (c) { if (nu) c.textContent = thousands(nu); else c.parentNode.removeChild(c); }
+    if (all && !nu) all.parentNode.removeChild(all);
+  }
+  function showUndo(ids) {
+    scrollMark.undo = scrollMark.undo.concat(ids);
+    var t = $('#toast');
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.innerHTML = '<span>' + plural(scrollMark.undo.length, 'mail') + ' marked as viewed</span><button type="button" data-act="undomarks">Undo</button>';
+    t.classList.add('on');
+    clearTimeout(scrollMark.undoT); scrollMark.undoT = setTimeout(hideUndo, 7000);
+  }
+  function hideUndo() { clearTimeout(scrollMark.undoT); var t = $('#toast'); if (t) t.classList.remove('on'); scrollMark.undo = []; }
+  window.addEventListener('scroll', function () {
+    if (!scrollMark.ready || scrollMark.timer) return;
+    scrollMark.timer = setTimeout(checkScrollMarks, 90);
+  }, { passive: true });
+  window.addEventListener('resize', function () { clearTimeout(scrollMark.resizeT); scrollMark.resizeT = setTimeout(function () { if (state.view === 'mails') armScrollMark(); }, 300); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushNow(); });   // leaving the page: save at once
+  window.addEventListener('pagehide', flushNow);
 
   function statsOK(d) { return d.k >= d.n && !d.cutAny && !d.trunc; }
   function detailOK(d) { return !!d.full && !d.trunc; }
@@ -416,8 +505,9 @@
     ds.forEach(function (d) { if (!byDay[d.day]) { byDay[d.day] = []; order.push(d.day); } byDay[d.day].push(d); });
     var h = '<div class="findbox"><label class="sr" for="findInput">Stock symbol</label><input id="findInput" type="search" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Open a stock, for example PL"><button type="button" class="btn" data-act="find">Open</button></div>';
     h += '<div class="seg" role="group" aria-label="Which mails to show"><button type="button" data-act="filter" data-v="all" aria-pressed="' + (state.unseenOnly ? 'false' : 'true') + '">All mails</button><button type="button" data-act="filter" data-v="new" aria-pressed="' + (state.unseenOnly ? 'true' : 'false') + '">Not viewed' + (nu ? '<span class="tabcount">' + thousands(nu) + '</span>' : '') + '</button></div>';
+    h += '<button type="button" class="autorow" role="switch" aria-checked="' + (state.auto ? 'true' : 'false') + '" data-act="auto"><span class="sw"><i></i></span><span>Mark as viewed when I scroll past</span></button>';
     h += '<div class="seenrow"><span class="lg"><span><i class="dot new" aria-hidden="true"></i>Not viewed</span><span><i class="dot seen" aria-hidden="true"></i>Viewed</span></span>' + (nu ? '<button type="button" class="linkbtn" data-act="markall">Mark all as viewed</button>' : '') + '</div>';
-    h += '<p class="note-line">One row per mail the bot sent, newest first. The counts come from each mail\'s subject, so they are exact. A stock can come up in several mails on the same day. Times are in your time, days follow New York time. A mail counts as viewed when you open it. Mails from before ' + esc(dayLabel(SEEN_BASE)) + ' were set to viewed from the start. Your marks are yours only: <span id="seenMode">' + modeText() + '</span>.</p>';
+    h += '<p class="note-line">One row per mail the bot sent, newest first. The counts come from each mail\'s subject, so they are exact. A stock can come up in several mails on the same day. Times are in your time, days follow New York time. A mail counts as viewed when you open it or, with the switch above, when you scroll past it. Mails from before ' + esc(dayLabel(SEEN_BASE)) + ' were set to viewed from the start. Your marks are yours only: <span id="seenMode">' + modeText() + '</span>.</p>';
     if (!order.length) h += '<div class="empty">' + (state.unseenOnly ? 'Every mail is viewed. Tap "All mails" to see them again.' : 'No mails are loaded.') + '</div>';
     order.slice(0, state.days).forEach(function (day) {
       var list = byDay[day], n = 0, u = 0, dd = 0, nv = 0;
@@ -600,8 +690,10 @@
   }
   function renderView() {
     if (!seed) return;
+    flushNow();   // anything scrolled past but not yet marked is marked before the list is drawn again
     var h = state.view === 'mail' ? viewMail() : state.view === 'stock' ? viewStock() : state.view === 'overview' ? viewOverview() : viewMails();
     $('#view').innerHTML = h;
+    if (state.view === 'mails') armScrollMark(); else cancelScrollMarks();
   }
   function renderAll() { renderStatus(); renderJob(); syncTabs(); renderView(); }
   function keepScroll(fn) { var y = window.scrollY; fn(); try { window.scrollTo(0, y); } catch (e) { /* ignore */ } }
@@ -738,6 +830,8 @@
     else if (act === 'filter') { state.unseenOnly = v === 'new'; state.days = 6; saveSeen(); softRender(); }
     else if (act === 'markall') { if (confirmTap(el, 'all')) { setSeen(model.digests.map(function (d) { return d.id; }), true); softRender(); } }
     else if (act === 'markday') { if (confirmTap(el, 'day:' + v)) { setSeen(model.digests.filter(function (d) { return d.day === v; }).map(function (d) { return d.id; }), true); softRender(); } }
+    else if (act === 'auto') { flushNow(); state.auto = !state.auto; saveSeen(); el.setAttribute('aria-checked', state.auto ? 'true' : 'false'); if (state.auto) armScrollMark(); else cancelScrollMarks(); }
+    else if (act === 'undomarks') { var back1 = scrollMark.undo.slice(); hideUndo(); if (setSeen(back1, false)) softRender(); }
     else if (act === 'stock') go('stock', { ticker: v });
     else if (act === 'back') back();
     else if (act === 'range') { state.range = v; keepScroll(renderView); }
